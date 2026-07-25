@@ -57,7 +57,7 @@ cp .env.example .env   # и заполнить
 ```ini
 # ozon_history_watcher.py — авторизация и путь до файла с транзакциями
 OZON_SESSION_FILE=ozon_session.json
-OZON_PIN_CODE=1234
+OZON_PIN_CODE=1234                         # пин-код, использующийся для входа в мобильное приложение
 OZON_STATE_FILE=ozon_transactions.json
 
 # ozon_sbp_invoicer.py — обязательно, своей ссылки в коде нет.
@@ -71,7 +71,6 @@ AGRONPAY_INVOICE_TTL_SECONDS=600            # время жизни счёта, 
 AGRONPAY_POLL_INTERVAL=5                    # период проверки оплаты/TTL, сек
 AGRONPAY_CONSUMED_TTL_SECONDS=172800        # сколько хранить "использованные" транзакции
 AGRONPAY_HEADLESS=true                      # headless-режим браузера при создании ссылки
-AGRONPAY_INVOICE_URL=                       # опционально: оверрайд OZON_INVOICE_URL только для agronpay
 ```
 
 `OZON_SESSION_FILE` создаётся отдельным скриптом логина (`save_session.py`). Выполняйте на устройсте с монитором, а не на сервере!
