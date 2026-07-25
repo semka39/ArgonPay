@@ -1,0 +1,13 @@
+# Существующие модули (скрапинг Ozon)
+playwright>=1.45
+python-dotenv>=1.0
+
+# Модуль AgronPay
+aiosqlite>=0.20
+
+# Демо-бот
+aiogram>=3.10
+captcha>=0.6
+
+# После установки playwright обязательно выполнить:
+#   playwright install chromium
