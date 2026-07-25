@@ -13,24 +13,28 @@ ozon_history_watcher.py
        группы "Сегодня" и "Вчера".
     4. В фоне периодически перечитывает DOM (не перезагружая страницу —
        список обновляется сам), обновляя внутренний кэш.
-    5. После каждого скрапа сохраняет список операций в JSON-файл
-       (ozon_transactions.json) — это и есть способ "запросить список
-       транзакций" из ДРУГИХ скриптов.
+    5. После каждого скрапа сохраняет список операций в SQLite-базу
+       (ozon_transactions.db, WAL-режим) — это и есть способ "запросить
+       список транзакций" из ДРУГИХ скриптов и процессов одновременно,
+       безопасно и без гонок на чтении/записи.
 
 ВАЖНО про архитектуру:
     Держи ОДИН запущенный процесс с этим watcher'ом (например
     `python ozon_history_watcher.py` в отдельном терминале/как службу).
     Он один открывает браузер и залогинен. Все остальные твои скрипты
     (например тот, что выставляет счета) НЕ должны создавать ещё один
-    OzonHistoryWatcher — вместо этого они просто читают файл
-    ozon_transactions.json через функцию read_transactions() ниже.
+    OzonHistoryWatcher — вместо этого они просто читают базу
+    ozon_transactions.db через функцию read_transactions() ниже. SQLite в
+    WAL-режиме отлично держит одного писателя и сколько угодно параллельных
+    читателей из разных процессов — гонок и частично прочитанных данных не
+    бывает.
     Два независимых логина в один аккаунт почти наверняка будут мешать
     друг другу (Ozon может гасить предыдущую сессию/спрашивать код заново).
 
 .env:
     OZON_SESSION_FILE=ozon_session.json        # необязательно, это дефолт
     OZON_PIN_CODE=1234                         # твой код-пароль от Ozon
-    OZON_STATE_FILE=ozon_transactions.json     # необязательно, это дефолт
+    OZON_TRANSACTIONS_DB=ozon_transactions.db  # необязательно, это дефолт
 
 Использование (процесс-наблюдатель, держим запущенным постоянно):
 
@@ -58,12 +62,12 @@ ozon_history_watcher.py
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
 import re
+import sqlite3
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from typing import List, Optional, Sequence
 
 from playwright.async_api import (
@@ -93,10 +97,30 @@ FINANCE_URL = "https://finance.ozon.ru/lk/operations"
 
 DEFAULT_SESSION_FILE = os.getenv("OZON_SESSION_FILE", "ozon_session.json")
 DEFAULT_PIN_CODE = os.getenv("OZON_PIN_CODE")
-DEFAULT_STATE_FILE = os.getenv("OZON_STATE_FILE", "ozon_transactions.json")
+DEFAULT_DB_FILE = os.getenv("OZON_TRANSACTIONS_DB", "ozon_transactions.db")
 
 # Группы дат, которые нас интересуют по умолчанию
 DEFAULT_GROUPS = ("Сегодня", "Вчера")
+
+# Схема БД: снапшот последнего скрапа. При каждом скрапе таблица transactions
+# полностью перезаписывается одной транзакцией (DELETE + INSERT), поэтому
+# читатели никогда не видят "половину" старого списка и "половину" нового.
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS transactions (
+    id          INTEGER PRIMARY KEY,
+    "group"     TEXT NOT NULL,
+    title       TEXT NOT NULL,
+    amount      REAL NOT NULL,
+    amount_text TEXT NOT NULL,
+    description TEXT NOT NULL,
+    is_incoming INTEGER NOT NULL
+);
+"""
 
 _USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -199,7 +223,7 @@ class OzonHistoryWatcher:
         poll_interval: float = 10.0,
         headless: bool = True,
         timeout_ms: int = 20_000,
-        state_file: Optional[str] = DEFAULT_STATE_FILE,
+        db_file: Optional[str] = DEFAULT_DB_FILE,
     ):
         self.session_file = session_file
         self.pin_code = pin_code
@@ -207,12 +231,13 @@ class OzonHistoryWatcher:
         self.poll_interval = poll_interval
         self.headless = headless
         self.timeout_ms = timeout_ms
-        self.state_file = state_file  # None -> не писать файл состояния
+        self.db_file = db_file  # None -> не сохранять снапшот в БД
 
         self._playwright: Optional[Playwright] = None
         self._browser: Optional[Browser] = None
         self._context: Optional[BrowserContext] = None
         self._page: Optional[Page] = None
+        self._db_conn: Optional[sqlite3.Connection] = None
 
         self._transactions: List[Transaction] = []
         self._lock = asyncio.Lock()
@@ -237,6 +262,8 @@ class OzonHistoryWatcher:
                 f"Файл сессии {self.session_file!r} не найден. "
                 f"Сначала запусти save_session.py"
             )
+
+        self._open_db()
 
         self._playwright = await async_playwright().start()
         self._browser = await self._playwright.chromium.launch(
@@ -274,6 +301,9 @@ class OzonHistoryWatcher:
         if self._playwright is not None:
             await self._playwright.stop()
             self._playwright = None
+        if self._db_conn is not None:
+            self._db_conn.close()
+            self._db_conn = None
 
     async def wait_ready(self, timeout: Optional[float] = None) -> None:
         """Дожидается первого успешного скрапа списка операций."""
@@ -309,6 +339,19 @@ class OzonHistoryWatcher:
     # ------------------------------------------------------------------- #
     # Внутренняя логика
     # ------------------------------------------------------------------- #
+
+    def _open_db(self) -> None:
+        if not self.db_file:
+            return
+        conn = sqlite3.connect(self.db_file, check_same_thread=False)
+        # WAL — чтобы читатели из других процессов не блокировались на
+        # записи и не видели "рваных" данных посреди транзакции.
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA busy_timeout=5000")
+        conn.executescript(_SCHEMA)
+        conn.commit()
+        self._db_conn = conn
 
     async def _open_and_ensure_logged_in(self, already_navigated: bool = False) -> None:
         page = self._page
@@ -442,22 +485,34 @@ class OzonHistoryWatcher:
 
             self._transactions = transactions
             logger.debug("Скрап обновлён: %d операций", len(transactions))
-            self._write_state()
+            self._save_transactions_to_db()
 
-    def _write_state(self) -> None:
-        if not self.state_file:
+    def _save_transactions_to_db(self) -> None:
+        if self._db_conn is None:
             return
-        data = {
-            "updated_at": time.time(),
-            "transactions": [asdict(t) for t in self._transactions],
-        }
-        tmp_path = f"{self.state_file}.tmp"
+        rows = [
+            (t.group, t.title, t.amount, t.amount_text, t.description, int(t.is_incoming))
+            for t in self._transactions
+        ]
         try:
-            with open(tmp_path, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
-            os.replace(tmp_path, self.state_file)
-        except OSError:
-            logger.exception("Не удалось записать файл состояния %s", self.state_file)
+            # Один и тот же коннект переиспользуется весь жизненный цикл
+            # watcher'а — `with conn:` оборачивает блок в транзакцию
+            # (commit при успехе, rollback при исключении), так что читатели
+            # никогда не увидят пустую таблицу между DELETE и INSERT.
+            with self._db_conn:
+                self._db_conn.execute("DELETE FROM transactions")
+                self._db_conn.executemany(
+                    'INSERT INTO transactions ("group", title, amount, amount_text, description, is_incoming) '
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    rows,
+                )
+                self._db_conn.execute(
+                    "INSERT INTO meta (key, value) VALUES ('updated_at', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (str(time.time()),),
+                )
+        except sqlite3.Error:
+            logger.exception("Не удалось записать операции в БД %s", self.db_file)
 
 
 def _parse_amount(text: str) -> float:
@@ -480,42 +535,72 @@ def _parse_amount(text: str) -> float:
 # --------------------------------------------------------------------------- #
 
 def read_transactions(
-    state_file: str = DEFAULT_STATE_FILE,
+    db_file: str = DEFAULT_DB_FILE,
     groups: Sequence[str] = DEFAULT_GROUPS,
     max_age_seconds: Optional[float] = None,
 ) -> List[dict]:
     """
     Возвращает список операций из последнего скрапа watcher'а.
 
-    :param state_file: путь к файлу состояния (по умолчанию ozon_transactions.json)
+    Читает напрямую из SQLite (WAL-режим), поэтому можно безопасно дёргать
+    из любого количества параллельных процессов, пока watcher пишет туда
+    же: читатель либо видит предыдущий полный снапшот, либо новый полный
+    снапшот — частично записанных/пустых данных между ними не бывает.
+
+    :param db_file: путь к файлу БД (по умолчанию ozon_transactions.db)
     :param groups: какие группы дат оставить (по умолчанию "Сегодня"/"Вчера")
-    :param max_age_seconds: если задано и файл старше этого возраста —
+    :param max_age_seconds: если задано и снапшот старше этого возраста —
         кинуть OzonHistoryWatcherError (сигнал, что watcher, похоже, не
         запущен или завис)
     :return: список словарей вида
         {"group": ..., "title": ..., "amount": ..., "amount_text": ...,
          "description": ..., "is_incoming": ...}
     """
-    if not os.path.exists(state_file):
+    if not os.path.exists(db_file):
         raise OzonHistoryWatcherError(
-            f"Файл состояния {state_file!r} не найден. "
+            f"Файл БД {db_file!r} не найден. "
             f"Убедись, что ozon_history_watcher.py запущен как отдельный процесс."
         )
 
-    with open(state_file, encoding="utf-8") as f:
-        data = json.load(f)
+    if not groups:
+        return []
 
-    if max_age_seconds is not None:
-        age = time.time() - data.get("updated_at", 0)
-        if age > max_age_seconds:
-            raise OzonHistoryWatcherError(
-                f"Файл состояния устарел ({age:.0f}с). "
-                f"Похоже, watcher не запущен или завис."
-            )
+    conn = sqlite3.connect(f"file:{db_file}?mode=ro", uri=True)
+    try:
+        conn.execute("PRAGMA busy_timeout=5000")
 
-    items = data.get("transactions", [])
-    wanted = tuple(groups)
-    return [t for t in items if t.get("group") in wanted]
+        if max_age_seconds is not None:
+            row = conn.execute(
+                "SELECT value FROM meta WHERE key = 'updated_at'"
+            ).fetchone()
+            updated_at = float(row[0]) if row else 0.0
+            age = time.time() - updated_at
+            if age > max_age_seconds:
+                raise OzonHistoryWatcherError(
+                    f"Данные устарели ({age:.0f}с). "
+                    f"Похоже, watcher не запущен или завис."
+                )
+
+        placeholders = ",".join("?" for _ in groups)
+        rows = conn.execute(
+            f'SELECT "group", title, amount, amount_text, description, is_incoming '
+            f'FROM transactions WHERE "group" IN ({placeholders})',
+            tuple(groups),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    return [
+        {
+            "group": r[0],
+            "title": r[1],
+            "amount": r[2],
+            "amount_text": r[3],
+            "description": r[4],
+            "is_incoming": bool(r[5]),
+        }
+        for r in rows
+    ]
 
 
 # --------------------------------------------------------------------------- #
@@ -528,8 +613,8 @@ if __name__ == "__main__":
     async def _demo():
         async with OzonHistoryWatcher(poll_interval=10) as watcher:
             await watcher.wait_ready()
-            print(f"Готово, слежу за операциями и пишу их в {watcher.state_file}.")
-            print("Другие скрипты могут читать этот файл через read_transactions().")
+            print(f"Готово, слежу за операциями и пишу их в {watcher.db_file}.")
+            print("Другие скрипты могут читать эту базу через read_transactions().")
             print("Ctrl+C для выхода.\n")
             while True:
                 txs = watcher.get_transactions()
