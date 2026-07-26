@@ -361,6 +361,7 @@ class OzonHistoryWatcher:
 
         if await self._is_on_signin_screen():
             await self._enter_pin_code()
+            await self._ensure_on_operations_page()
 
         # ждём появления списка операций
         try:
@@ -381,6 +382,24 @@ class OzonHistoryWatcher:
             return await page.locator('[data-testid="pincode-form-desktop"]').count() > 0
         except Exception:
             return False
+
+    async def _ensure_on_operations_page(self) -> None:
+        """
+        После успешного ввода кода-пароля Ozon иногда редиректит не на
+        https://finance.ozon.ru/lk/operations, а просто на
+        https://finance.ozon.ru/lk. Проверяем текущий URL и, если это не
+        страница операций, переходим на неё явно.
+        """
+        page = self._page
+        current = page.url.rstrip("/")
+        if current.endswith("/lk/operations"):
+            return
+
+        logger.info(
+            "После входа по коду оказались на %s — переходим на %s",
+            page.url, FINANCE_URL,
+        )
+        await page.goto(FINANCE_URL, wait_until="networkidle", timeout=self.timeout_ms)
 
     async def _enter_pin_code(self) -> None:
         if not self.pin_code:
@@ -449,11 +468,28 @@ class OzonHistoryWatcher:
         while not self._closed:
             try:
                 await asyncio.sleep(self.poll_interval)
+                await self._recover_if_pincode_requested()
                 await self._scrape()
             except asyncio.CancelledError:
                 break
             except Exception:
                 logger.exception("Ошибка при фоновом опросе списка операций")
+
+    async def _recover_if_pincode_requested(self) -> None:
+        """
+        Раз в какое-то время Ozon снова просит код-пароль прямо во время
+        фонового опроса (сессия "протухает" по таймауту, хотя вкладка
+        остаётся открытой). Если экран кода-пароля появился — вводим код
+        заново и убеждаемся, что мы снова на странице
+        https://finance.ozon.ru/lk/operations (после ввода кода Ozon
+        иногда кидает просто на /lk). Если нет — переходим на неё сами.
+        """
+        async with self._lock:
+            if not await self._is_on_signin_screen():
+                return
+
+            logger.info("Во время фонового опроса снова запросили код-пароль, ввожу заново...")
+            await self._open_and_ensure_logged_in(already_navigated=True)
 
     async def _scrape(self) -> None:
         async with self._lock:
