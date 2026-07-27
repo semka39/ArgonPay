@@ -46,6 +46,7 @@ from playwright.async_api import (
     BrowserContext,
     Page,
     Playwright,
+    Route,
     TimeoutError as PlaywrightTimeoutError,
 )
 
@@ -63,10 +64,6 @@ logger = logging.getLogger("ozon_sbp_invoicer")
 # Константы / справочники
 # --------------------------------------------------------------------------- #
 
-# URL инвойса — персональная ссылка вашего Ozon Банк аккаунта, читается из
-# .env (OZON_INVOICE_URL). Не хардкодьте её в коде — если репозиторий
-# публичный, эта ссылка позволяет любому создавать переводы вам на счёт.
-# Как получить свою ссылку — см. README.md.
 DEFAULT_INVOICE_URL = os.getenv("OZON_INVOICE_URL")
 
 
@@ -99,12 +96,8 @@ COMMISSION_RATES: dict[Bank, float] = {
     Bank.OTHER: 0.019,
 }
 
-# При выборе Ozon Банка иногда появляется доп. экран с выбором способа
-# открытия (приложение / браузер). Нужно кликнуть именно этот пункт.
 OZON_BROWSER_OPTION_TEXT = "В Ozon Банк через браузер"
 
-# Ozon детектит headless-Chromium и в этом режиме может не отдавать нормальный
-# редирект. Этот скрипт маскирует типичные признаки автоматизации.
 _STEALTH_INIT_SCRIPT = """
 Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
 window.chrome = window.chrome || { runtime: {} };
@@ -116,6 +109,13 @@ _DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 )
+
+# Типы ресурсов и URL, которые блокируем для ускорения
+_BLOCKED_RESOURCES = {"image", "media", "font"}
+_BLOCKED_URL_PATTERNS = [
+    "analytics", "metrika", "sentry", "tracking", 
+    "google-analytics", "mc.yandex", "favicon"
+]
 
 
 class OzonSbpError(Exception):
@@ -137,10 +137,6 @@ class InvoiceResult:
 class OzonSbpInvoicer:
     """
     Клиент для получения платёжной ссылки через страницу Ozon Bank Pay.
-
-    Можно использовать как async context manager (рекомендуется, если нужно
-    сделать несколько запросов — браузер переиспользуется), либо вызывать
-    start()/close() вручную.
     """
 
     def __init__(
@@ -149,10 +145,6 @@ class OzonSbpInvoicer:
         headless: bool = False,
         timeout_ms: int = 30_000,
     ):
-        # ВАЖНО: Ozon детектит headless-Chromium и в этом режиме редирект
-        # после выбора банка может не срабатывать. По умолчанию headless=False.
-        # Если нужен headless (например на сервере) — используй Xvfb
-        # (виртуальный дисплей) вместо headless=True, это надёжнее.
         self.invoice_url = invoice_url
         self.headless = headless
         self.timeout_ms = timeout_ms
@@ -171,11 +163,20 @@ class OzonSbpInvoicer:
         if self._browser is not None:
             return
         self._playwright = await async_playwright().start()
+        
+        # Добавлены оптимизирующие флаги запуска
         self._browser = await self._playwright.chromium.launch(
             headless=self.headless,
             args=[
                 "--disable-blink-features=AutomationControlled",
                 "--disable-dev-shm-usage",
+                "--disable-gpu",
+                "--no-sandbox",
+                "--disable-setuid-sandbox",
+                "--mute-audio",
+                "--no-first-run",
+                "--disable-background-networking",
+                "--disable-component-update",
             ],
         )
 
@@ -205,8 +206,7 @@ class OzonSbpInvoicer:
         if not self.invoice_url:
             raise OzonSbpError(
                 "Не задан URL инвойса. Укажите его в .env (OZON_INVOICE_URL) "
-                "или передайте invoice_url явно — см. README.md, раздел "
-                "'Как получить свою ссылку на инвойс'."
+                "или передайте invoice_url явно."
             )
         if bank not in BANK_TITLES:
             raise OzonSbpError(f"Неизвестный банк: {bank!r}")
@@ -219,6 +219,16 @@ class OzonSbpInvoicer:
             viewport={"width": 1280, "height": 900},
             user_agent=_DEFAULT_USER_AGENT,
         )
+        
+        # Блокируем графику и скрипты метрик для скорости и снижения нагрузки
+        async def _route_filter(route: Route):
+            req = route.request
+            if req.resource_type in _BLOCKED_RESOURCES or any(b in req.url for b in _BLOCKED_URL_PATTERNS):
+                await route.abort()
+            else:
+                await route.continue_()
+
+        await context.route("**/*", _route_filter)
         await context.add_init_script(_STEALTH_INIT_SCRIPT)
         page: Page = await context.new_page()
 
@@ -240,16 +250,16 @@ class OzonSbpInvoicer:
 
     async def _run_flow(self, page: Page, amount: float, bank: Bank) -> str:
         logger.info("Открываю страницу инвойса: %s", self.invoice_url)
-        await page.goto(self.invoice_url, wait_until="networkidle", timeout=self.timeout_ms)
+        # Заменено на domcontentloaded для ускорения загрузки
+        await page.goto(self.invoice_url, wait_until="domcontentloaded", timeout=self.timeout_ms)
 
         # --- ввод суммы ---
         amount_input = page.get_by_test_id("money-input")
         await amount_input.wait_for(state="visible", timeout=self.timeout_ms)
         await amount_input.click()
-        # На всякий случай очищаем поле перед вводом
         await amount_input.fill("")
         amount_str = _format_amount(amount)
-        await amount_input.type(amount_str, delay=30)
+        await amount_input.type(amount_str, delay=20)
 
         # --- чекбокс согласия ---
         checkbox = page.locator('[data-testid="obi-test-id-checkbox"] input[type="checkbox"]')
@@ -266,13 +276,9 @@ class OzonSbpInvoicer:
         logger.info("Кликаю по банку: %s", bank_title)
 
         if bank == Bank.OZON:
-            # Клик по Ozon Банку обычно открывает модалку выбора способа,
-            # а не сразу редиректит — поэтому здесь просто кликаем с ретраем.
             await self._click_bank_item(bank_item, page, initial_url)
             payment_url = await self._handle_ozon_browser_choice(page, initial_url)
         else:
-            # Для остальных банков клик сразу ведёт к редиректу — ловим
-            # именно первый переход, не дожидаясь последующей цепочки.
             payment_url = await self._click_and_capture_first_url(
                 page, initial_url, click_fn=lambda: bank_item.first.click()
             )
@@ -297,13 +303,6 @@ class OzonSbpInvoicer:
             return False
 
     async def _handle_ozon_browser_choice(self, page: Page, initial_url: str) -> str:
-        """
-        После клика по Ozon Банку появляется нижняя шторка с выбором способа
-        открытия (в приложении / в браузере). Кликаем "В Ozon Банк через
-        браузер" и ловим первый редирект именно от этого клика.
-        Если шторка почему-то не появилась — просто ждём редирект напрямую
-        (без клика), на случай если он уже начался раньше.
-        """
         try:
             option = page.get_by_text(OZON_BROWSER_OPTION_TEXT, exact=False)
             await option.first.wait_for(state="visible", timeout=5000)
@@ -321,13 +320,6 @@ class OzonSbpInvoicer:
         initial_url: str,
         click_fn: Optional[Callable[[], Coroutine]] = None,
     ) -> str:
-        """
-        Кликает (если передан click_fn) и возвращает URL САМОГО ПЕРВОГО
-        перехода — не дожидаясь дальнейшей цепочки редиректов, которых
-        после этого обычно идёт ещё несколько. Ловит и обычную навигацию
-        текущей вкладки, и открытие нового таба (popup), смотря что
-        случится раньше.
-        """
         loop = asyncio.get_event_loop()
         result: "asyncio.Future[str]" = loop.create_future()
 
@@ -347,13 +339,11 @@ class OzonSbpInvoicer:
             if click_fn is not None:
                 await click_fn()
 
-            # Первая короткая попытка — вдруг редирект уже произошёл
             try:
                 return await asyncio.wait_for(asyncio.shield(result), timeout=0.5)
             except asyncio.TimeoutError:
                 pass
 
-            # Реакции не было — если кликали, пробуем кликнуть ещё раз
             if not result.done() and click_fn is not None:
                 logger.info("Реакции на клик не было за 0.5с, кликаю ещё раз")
                 await click_fn()
@@ -375,7 +365,7 @@ def _format_amount(amount: float) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# Функция-обёртка для разового вызова без ручного управления браузером
+# Функция-обёртка для разового вызова
 # --------------------------------------------------------------------------- #
 
 async def create_invoice(
@@ -388,10 +378,6 @@ async def create_invoice(
     async with OzonSbpInvoicer(invoice_url=invoice_url, headless=headless) as invoicer:
         return await invoicer.create_invoice(amount, bank)
 
-
-# --------------------------------------------------------------------------- #
-# Пример использования при прямом запуске
-# --------------------------------------------------------------------------- #
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
