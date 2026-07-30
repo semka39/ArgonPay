@@ -294,7 +294,7 @@ class OzonHistoryWatcher:
         try:
             # 1. Понижаем FPS браузера через CDP (DevTools protocol)
             cdp = await page.context.new_cdp_session(page)
-            await cdp.send("Emulation.setCPUThrottlingRate", {"rate": 2}) # Ограничиваем приоритет потоков V8
+            await cdp.send("Emulation.setCPUThrottlingRate", {"rate": 1})
             
             # 2. Внедряем JS-фризер в DOM
             await page.evaluate("""
