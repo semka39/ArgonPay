@@ -9,5 +9,9 @@ aiosqlite>=0.20
 aiogram>=3.10
 captcha>=0.6
 
+# HTTP API + админ-бот выпуска ключей (api/)
+fastapi>=0.111
+uvicorn[standard]>=0.30
+
 # После установки playwright обязательно выполнить:
 #   playwright install chromium
