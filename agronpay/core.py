@@ -27,7 +27,12 @@ import logging
 import time
 from typing import Awaitable, Callable, Optional, Union
 
-from ozon_history_watcher import OzonHistoryWatcherError, read_transactions
+from ozon_history_watcher import (
+    OzonHistoryWatcherError,
+    read_transactions,
+    register_active_invoice,
+    unregister_active_invoice,
+)
 from ozon_sbp_invoicer import Bank, OzonSbpError
 from ozon_sbp_invoicer import create_invoice as _ozon_create_invoice
 
@@ -107,6 +112,14 @@ class AgronPay:
             return
         await self._storage.open()
         self._started = True
+
+        # Если после рестарта API в базе остались активные счета — сообщаем о них воркеру
+        now = time.time()
+        for inv in await self._storage.list_active():
+            remaining = inv.expires_at - now
+            if remaining > 0:
+                register_active_invoice(inv.id, ttl_seconds=remaining)
+
         self._bg_task = asyncio.create_task(self._watch_loop(), name="agronpay-watch-loop")
         logger.info(
             "AgronPay запущен (ttl=%ss, poll=%ss, max_rub_step=%s)",
@@ -189,9 +202,6 @@ class AgronPay:
         try:
             create_kwargs = {"headless": self.headless}
             if self.invoice_url:
-                # AGRONPAY_INVOICE_URL — опциональный оверрайд поверх
-                # OZON_INVOICE_URL, который ozon_sbp_invoicer уже сам
-                # читает из .env, если ничего не передать.
                 create_kwargs["invoice_url"] = self.invoice_url
             result = await _ozon_create_invoice(unique_amount, bank, **create_kwargs)
         except OzonSbpError as e:
@@ -211,6 +221,8 @@ class AgronPay:
             expires_at=time.time() + self.invoice_ttl_seconds,
         )
         await self._storage.add_invoice(invoice)
+        register_active_invoice(invoice.id, ttl_seconds=self.invoice_ttl_seconds)
+
         logger.info(
             "Счёт %s создан: запрошено %.2f ₽, уникализировано в %.2f ₽, банк=%s",
             invoice.id,
@@ -235,6 +247,7 @@ class AgronPay:
         if invoice is None:
             return
         await self._storage.remove_invoice(invoice_id)
+        unregister_active_invoice(invoice_id)
 
     # ------------------------------------------------------------------ #
     # Фоновая задача: истечение TTL + сопоставление с транзакциями
@@ -277,6 +290,7 @@ class AgronPay:
 
                 await self._storage.mark_tx_consumed(key)
                 await self._storage.remove_invoice(invoice.id)
+                unregister_active_invoice(invoice.id)
                 logger.info(
                     "Счёт %s оплачен (найдена транзакция на %.2f ₽)",
                     invoice.id,
@@ -289,6 +303,7 @@ class AgronPay:
         expired = await self._storage.list_expired()
         for invoice in expired:
             await self._storage.remove_invoice(invoice.id)
+            unregister_active_invoice(invoice.id)
             logger.info("Счёт %s истёк (10 минут)", invoice.id)
             await self._notify(invoice, CloseReason.EXPIRED)
 
@@ -296,4 +311,5 @@ class AgronPay:
         self._cleanup_counter += 1
         # Не дёргаем DELETE на каждой итерации — раз в ~50 циклов достаточно
         if self._cleanup_counter % 50 == 0:
+            await self._storage.cleanup_old_consumed(self.consumed_ttl_seconds)
             await self._storage.cleanup_old_consumed(self.consumed_ttl_seconds)
