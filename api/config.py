@@ -2,12 +2,12 @@
 api.config
 
 Настройки HTTP API и админ-бота. Читаются из тех же .env (или отдельного
-api.env — см. load_dotenv ниже), не пересекаются по именам с agronpay/config.py.
+api.env — см. load_dotenv ниже), не пересекаются по именам с argonpay/config.py.
 
 .env:
-    AGRONPAY_API_DB=api_keys.db            # файл SQLite с ключами сервисов и привязкой счетов
-    AGRONPAY_API_HOST=0.0.0.0
-    AGRONPAY_API_PORT=8000
+    ARGONPAY_API_DB=api_keys.db            # файл SQLite с ключами сервисов и привязкой счетов
+    ARGONPAY_API_HOST=0.0.0.0
+    ARGONPAY_API_PORT=8000
 
     TELEGRAM_ADMIN_BOT_TOKEN=              # токен бота от @BotFather
     TELEGRAM_ADMIN_IDS=123456789,987654321 # telegram user_id админов через запятую
@@ -35,9 +35,9 @@ def _get_int(name: str, default: int) -> int:
         return default
 
 
-API_DB_FILE = os.getenv("AGRONPAY_API_DB", "api_keys.db")
-API_HOST = os.getenv("AGRONPAY_API_HOST", "0.0.0.0")
-API_PORT = _get_int("AGRONPAY_API_PORT", 8000)
+API_DB_FILE = os.getenv("ARGONPAY_API_DB", "api_keys.db")
+API_HOST = os.getenv("ARGONPAY_API_HOST", "0.0.0.0")
+API_PORT = _get_int("ARGONPAY_API_PORT", 8000)
 
 TELEGRAM_ADMIN_BOT_TOKEN = os.getenv("TELEGRAM_ADMIN_BOT_TOKEN") or None
 

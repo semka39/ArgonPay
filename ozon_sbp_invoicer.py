@@ -326,7 +326,7 @@ class OzonSbpInvoicer:
             raise
         except PlaywrightError as e:
             # Таймауты и прочие ошибки Playwright превращаем в OzonSbpError,
-            # чтобы AgronPay.create_invoice их корректно перехватывал.
+            # чтобы ArgonPay.create_invoice их корректно перехватывал.
             await self._dump_debug(page, "playwright")
             raise OzonSbpError(f"Ошибка Playwright при создании счёта: {e}") from e
         finally:
@@ -488,7 +488,7 @@ class OzonSbpInvoicer:
     async def _ensure_commission_checkbox(self, page: Page, bank: Bank) -> None:
         """
         Отмечает "Я хочу компенсировать комиссию", чтобы получатель получил
-        ровно unique_amount (иначе AgronPay не найдёт платёж в истории).
+        ровно unique_amount (иначе ArgonPay не найдёт платёж в истории).
         Кликаем по label: сам input в новой верстке перекрыт .box.
         """
         label = page.get_by_test_id("obi-test-id-checkbox").first

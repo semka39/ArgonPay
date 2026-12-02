@@ -2,7 +2,7 @@
 playwright>=1.45
 python-dotenv>=1.0
 
-# Модуль AgronPay
+# Модуль ArgonPay
 aiosqlite>=0.20
 
 # Демо-бот

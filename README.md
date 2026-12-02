@@ -1,4 +1,4 @@
-# AgronPay
+# ArgonPay
 
 Асинхронный Python-модуль и готовый HTTP API для приёма платежей через Ozon Bank Tips с автоматическим подтверждением оплаты по выписке.
 
@@ -40,12 +40,12 @@ OZON_TRANSACTIONS_DB=ozon_transactions.db
 OZON_INVOICE_URL=
 
 # Настройки движка
-AGRONPAY_DB_FILE=agronpay.db
-AGRONPAY_MAX_RUB_STEP=20                    # макс. добавка в рублях при уникализации
-AGRONPAY_INVOICE_TTL_SECONDS=600            # время жизни счёта в секундах (10 минут)
-AGRONPAY_POLL_INTERVAL=5                    # как часто проверять выписку, сек
-AGRONPAY_CONSUMED_TTL_SECONDS=172800        # сколько помнить уже засчитанные транзакции
-AGRONPAY_HEADLESS=true                      # скрытый режим браузера при создании ссылки
+ARGONPAY_DB_FILE=argonpay.db
+ARGONPAY_MAX_RUB_STEP=20                    # макс. добавка в рублях при уникализации
+ARGONPAY_INVOICE_TTL_SECONDS=600            # время жизни счёта в секундах (10 минут)
+ARGONPAY_POLL_INTERVAL=5                    # как часто проверять выписку, сек
+ARGONPAY_CONSUMED_TTL_SECONDS=172800        # сколько помнить уже засчитанные транзакции
+ARGONPAY_HEADLESS=true                      # скрытый режим браузера при создании ссылки
 
 ```
 
@@ -54,9 +54,9 @@ AGRONPAY_HEADLESS=true                      # скрытый режим брау
 ### Настройки для HTTP API и админ-бота (если используете `api/`)
 
 ```
-AGRONPAY_API_DB=api_keys.db
-AGRONPAY_API_HOST=0.0.0.0
-AGRONPAY_API_PORT=8000
+ARGONPAY_API_DB=api_keys.db
+ARGONPAY_API_HOST=0.0.0.0
+ARGONPAY_API_PORT=8000
 
 TELEGRAM_ADMIN_BOT_TOKEN=123456:AA...        # токен бота от @BotFather
 TELEGRAM_ADMIN_IDS=123456789                 # ваш Telegram ID (узнать у @userinfobot)
@@ -108,7 +108,7 @@ python -m api.run_bot
 
 ```
 import asyncio
-from agronpay import AgronPay, Bank, CloseReason
+from argonpay import ArgonPay, Bank, CloseReason
 
 async def on_close(invoice, reason):
     if reason == CloseReason.PAID:
@@ -117,10 +117,10 @@ async def on_close(invoice, reason):
         print(f"{invoice.id} истёк")
 
 async def main():
-    async with AgronPay() as agronpay:
-        agronpay.subscribe(on_close)
+    async with ArgonPay() as argonpay:
+        argonpay.subscribe(on_close)
 
-        invoice = await agronpay.create_invoice(500, Bank.SBER)
+        invoice = await argonpay.create_invoice(500, Bank.SBER)
         print(invoice.payment_url)               # ссылка на оплату
         print(invoice.amount_with_commission)     # сумма с комиссией
 
@@ -130,7 +130,7 @@ asyncio.run(main())
 
 ```
 
-### Основные методы `AgronPay`
+### Основные методы `ArgonPay`
 
 * `create_invoice(amount, bank)` — создать счёт (`Bank.OZON`, `Bank.SBER`, `Bank.TBANK`, `Bank.VTB`, `Bank.ALFA`).
 
@@ -207,10 +207,6 @@ curl http://your-host:8000/v1/invoices/b4fc6e644710 \
 
 ## Ограничения и нюансы
 
-* **`ozon_history_watcher.py` запускается только в одном экземпляре** — два процесса на один аккаунт Ozon будут конфликтовать.
-
 * **Для низкого и среднего потока платежей**: при десятках одновременных счетов на одну сумму лимит уникализации быстро забьётся, плюс выше шанс словить антифрод от банка.
 
-* **Зависимость от вёрстки Ozon**: скрипты работают через браузер (Firefox), поэтому при редизайне личного кабинета Ozon может понадобиться обновить селекторы.
-
-* **Условия использования (ToS)**: ссылки создаются через раздел «Получение донатов» личного кабинета, а не через официальный эквайринг. Скорее всего, это нарушение ToS Ozon Банка, но я хз — не читал. Используйте на свой страх и риск.
+* **Зависимость от вёрстки Ozon**: скрипты работают через браузер, поэтому при редизайне личного Ozon может понадобиться обновить селекторы.

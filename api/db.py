@@ -1,7 +1,7 @@
 """
 api.db
 
-Отдельная SQLite-база (не путать с agronpay.db, где живут активные счета).
+Отдельная SQLite-база (не путать с argonpay.db, где живут активные счета).
 Хранит:
     services         — сервисы-клиенты API: id, имя, хэш ключа, статус
     invoice_owner    — какой service_id создал какой invoice_id (для изоляции:
@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS invoice_owner (
     created_at  REAL NOT NULL
 );
 
--- Снапшот счёта на момент закрытия (paid/expired/cancelled). AgronPay сам
+-- Снапшот счёта на момент закрытия (paid/expired/cancelled). ArgonPay сам
 -- удаляет счёт из своей БД при закрытии, поэтому финальный статус для
 -- GET /invoices/{id} после закрытия храним отдельно, здесь.
 CREATE TABLE IF NOT EXISTS closed_invoices (

@@ -1,18 +1,18 @@
 """
-AgronPay — платёжный модуль поверх ozon_sbp_invoicer + ozon_history_watcher.
+ArgonPay — платёжный модуль поверх ozon_sbp_invoicer + ozon_history_watcher.
 
 Быстрый пример:
 
     import asyncio
-    from agronpay import AgronPay, Bank, CloseReason
+    from argonpay import ArgonPay, Bank, CloseReason
 
     async def on_close(invoice, reason):
         print(invoice.id, reason, invoice.unique_amount)
 
     async def main():
-        async with AgronPay() as agronpay:
-            agronpay.subscribe(on_close)
-            invoice = await agronpay.create_invoice(500, Bank.TBANK)
+        async with ArgonPay() as argonpay:
+            argonpay.subscribe(on_close)
+            invoice = await argonpay.create_invoice(500, Bank.TBANK)
             print(invoice.payment_url, invoice.amount_with_commission)
             await asyncio.sleep(600)  # держим процесс живым, пока счёт активен
 
@@ -20,21 +20,21 @@ AgronPay — платёжный модуль поверх ozon_sbp_invoicer + oz
 
 Перед использованием обязательно должен быть отдельно запущен
 ozon_history_watcher.py (он же логинится и пишет ozon_transactions.db,
-по которому AgronPay определяет факт оплаты).
+по которому ArgonPay определяет факт оплаты).
 """
 
 from ozon_sbp_invoicer import Bank
 
-from .core import AgronPay
-from .errors import AgronPayError, AgronPayNotStartedError, AgronPayUniquenessError
-from .models import AgronPayInvoice, CloseReason
+from .core import ArgonPay
+from .errors import ArgonPayError, ArgonPayNotStartedError, ArgonPayUniquenessError
+from .models import ArgonPayInvoice, CloseReason
 
 __all__ = [
-    "AgronPay",
-    "AgronPayInvoice",
+    "ArgonPay",
+    "ArgonPayInvoice",
     "Bank",
     "CloseReason",
-    "AgronPayError",
-    "AgronPayUniquenessError",
-    "AgronPayNotStartedError",
+    "ArgonPayError",
+    "ArgonPayUniquenessError",
+    "ArgonPayNotStartedError",
 ]

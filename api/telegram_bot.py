@@ -3,8 +3,8 @@ api.telegram_bot
 
 Админский Telegram-бот для выпуска/отзыва API-ключей сервисов, на inline-
 кнопках (без запоминания команд). Работает независимо от api.app —
-общается с той же SQLite-базой (AGRONPAY_API_DB), но НЕ трогает сам
-AgronPay/браузер напрямую.
+общается с той же SQLite-базой (ARGONPAY_API_DB), но НЕ трогает сам
+ArgonPay/браузер напрямую.
 
 Доступ только для user_id из TELEGRAM_ADMIN_IDS — все остальные получают
 отказ. Добавьте себя в .env:
@@ -114,7 +114,7 @@ async def cmd_start(message: Message, state: FSMContext) -> None:
         await message.answer("⛔ Доступ только для админов.")
         return
     await message.answer(
-        "AgronPay — управление API-ключами сервисов.",
+        "ArgonPay — управление API-ключами сервисов.",
         reply_markup=_main_menu_kb(),
     )
 
@@ -125,7 +125,7 @@ async def cb_menu(query: CallbackQuery, callback_data: KeyCB, state: FSMContext)
         await query.answer("⛔ Доступ только для админов.", show_alert=True)
         return
     await state.clear()
-    await query.message.edit_text("AgronPay — управление API-ключами сервисов.", reply_markup=_main_menu_kb())
+    await query.message.edit_text("ArgonPay — управление API-ключами сервисов.", reply_markup=_main_menu_kb())
     await query.answer()
 
 

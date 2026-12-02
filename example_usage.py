@@ -1,7 +1,7 @@
 """
 example_usage.py
 
-Минимальный пример использования модуля agronpay напрямую (без бота).
+Минимальный пример использования модуля argonpay напрямую (без бота).
 
 Перед запуском в отдельном терминале должен уже работать:
     python ozon_history_watcher.py
@@ -9,7 +9,7 @@ example_usage.py
 
 import asyncio
 
-from agronpay import AgronPay, AgronPayError, Bank, CloseReason
+from argonpay import ArgonPay, ArgonPayError, Bank, CloseReason
 
 
 async def on_close(invoice, reason) -> None:
@@ -20,12 +20,12 @@ async def on_close(invoice, reason) -> None:
 
 
 async def main() -> None:
-    async with AgronPay() as agronpay:
-        agronpay.subscribe(on_close)
+    async with ArgonPay() as argonpay:
+        argonpay.subscribe(on_close)
 
         try:
-            invoice = await agronpay.create_invoice(500, Bank.TBANK)
-        except AgronPayError as e:
+            invoice = await argonpay.create_invoice(500, Bank.TBANK)
+        except ArgonPayError as e:
             print("Не удалось создать счёт:", e)
             return
 

@@ -1,8 +1,8 @@
 """
 api.app
 
-HTTP-обёртка над AgronPay: единственный процесс держит один экземпляр
-AgronPay (и, соответственно, один браузер/сессию Ozon), а разные внешние
+HTTP-обёртка над ArgonPay: единственный процесс держит один экземпляр
+ArgonPay (и, соответственно, один браузер/сессию Ozon), а разные внешние
 сервисы обращаются к нему через X-API-Key и видят/управляют только своими
 счетами.
 
@@ -22,7 +22,7 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 
-from agronpay import AgronPay, AgronPayError, CloseReason
+from argonpay import ArgonPay, ArgonPayError, CloseReason
 
 from . import config
 from .db import ApiDB, Service
@@ -40,7 +40,7 @@ async def lifespan(app: FastAPI):
     await api_db.open()
     app.state.api_db = api_db
 
-    agronpay = AgronPay()
+    argonpay = ArgonPay()
 
     async def on_close(invoice, reason: CloseReason) -> None:
         status_str = "paid" if reason == CloseReason.PAID else "expired"
@@ -51,9 +51,9 @@ async def lifespan(app: FastAPI):
         await api_db.record_closed(invoice, status_str)
         logger.info("invoice %s closed: %s", invoice.id, status_str)
 
-    agronpay.subscribe(on_close)
-    await agronpay.start()
-    app.state.agronpay = agronpay
+    argonpay.subscribe(on_close)
+    await argonpay.start()
+    app.state.argonpay = argonpay
 
     async def cleanup_loop() -> None:
         while True:
@@ -65,21 +65,21 @@ async def lifespan(app: FastAPI):
 
     cleanup_task = asyncio.create_task(cleanup_loop(), name="api-closed-cleanup")
 
-    logger.info("AgronPay API started")
+    logger.info("ArgonPay API started")
     try:
         yield
     finally:
         cleanup_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await cleanup_task
-        await agronpay.stop()
+        await argonpay.stop()
         await api_db.close()
-        logger.info("AgronPay API stopped")
+        logger.info("ArgonPay API stopped")
 
 
 app = FastAPI(
-    title="AgronPay API",
-    description="Мультисервисный HTTP-фасад над AgronPay: создание SBP-счетов и проверка статуса по API-ключу.",
+    title="ArgonPay API",
+    description="Мультисервисный HTTP-фасад над ArgonPay: создание SBP-счетов и проверка статуса по API-ключу.",
     version="1.0.0",
     lifespan=lifespan,
 )
@@ -107,12 +107,12 @@ async def health():
 
 @app.post("/v1/invoices", response_model=InvoiceResponse)
 async def create_invoice(body: CreateInvoiceRequest, service: Service = Depends(require_service)):
-    agronpay: AgronPay = app.state.agronpay
+    argonpay: ArgonPay = app.state.argonpay
     api_db: ApiDB = app.state.api_db
 
     try:
-        invoice = await agronpay.create_invoice(body.amount, body.bank)
-    except AgronPayError as e:
+        invoice = await argonpay.create_invoice(body.amount, body.bank)
+    except ArgonPayError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 
     await api_db.link_invoice(invoice.id, service.id)
@@ -121,7 +121,7 @@ async def create_invoice(body: CreateInvoiceRequest, service: Service = Depends(
 
 @app.get("/v1/invoices/{invoice_id}", response_model=InvoiceResponse)
 async def get_invoice(invoice_id: str, service: Service = Depends(require_service)):
-    agronpay: AgronPay = app.state.agronpay
+    argonpay: ArgonPay = app.state.argonpay
     api_db: ApiDB = app.state.api_db
 
     owner = await api_db.get_owner(invoice_id)
@@ -130,7 +130,7 @@ async def get_invoice(invoice_id: str, service: Service = Depends(require_servic
         # его существование, чтобы ключи не могли перебором узнавать чужие ID.
         raise HTTPException(status_code=404, detail="Invoice not found")
 
-    invoice = await agronpay.get_invoice(invoice_id)
+    invoice = await argonpay.get_invoice(invoice_id)
     if invoice is not None:
         return _invoice_to_response(invoice, "active")
 
@@ -155,32 +155,32 @@ async def get_invoice(invoice_id: str, service: Service = Depends(require_servic
 
 @app.get("/v1/invoices", response_model=list[InvoiceResponse])
 async def list_invoices(service: Service = Depends(require_service)):
-    agronpay: AgronPay = app.state.agronpay
+    argonpay: ArgonPay = app.state.argonpay
     api_db: ApiDB = app.state.api_db
 
     owned_ids = await api_db.list_owned_invoice_ids(service.id)
-    active = await agronpay.list_active_invoices()
+    active = await argonpay.list_active_invoices()
     return [_invoice_to_response(inv, "active") for inv in active if inv.id in owned_ids]
 
 
 @app.delete("/v1/invoices/{invoice_id}")
 async def cancel_invoice(invoice_id: str, service: Service = Depends(require_service)):
-    agronpay: AgronPay = app.state.agronpay
+    argonpay: ArgonPay = app.state.argonpay
     api_db: ApiDB = app.state.api_db
 
     owner = await api_db.get_owner(invoice_id)
     if owner != service.id:
         raise HTTPException(status_code=404, detail="Invoice not found")
 
-    invoice = await agronpay.get_invoice(invoice_id)
+    invoice = await argonpay.get_invoice(invoice_id)
     if invoice is None:
         raise HTTPException(status_code=404, detail="Invoice not found (already closed)")
 
-    await agronpay.cancel_invoice(invoice_id)
+    await argonpay.cancel_invoice(invoice_id)
     await api_db.record_closed(invoice, "cancelled")
     return {"ok": True}
 
 
-@app.exception_handler(AgronPayError)
-async def agronpay_error_handler(request, exc: AgronPayError):
+@app.exception_handler(ArgonPayError)
+async def argonpay_error_handler(request, exc: ArgonPayError):
     return JSONResponse(status_code=502, content={"error": str(exc)})

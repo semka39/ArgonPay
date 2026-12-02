@@ -1,4 +1,4 @@
-"""python -m api.run_api — запускает HTTP API на AGRONPAY_API_HOST:AGRONPAY_API_PORT."""
+"""python -m api.run_api — запускает HTTP API на ARGONPAY_API_HOST:ARGONPAY_API_PORT."""
 
 import logging
 

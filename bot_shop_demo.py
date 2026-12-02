@@ -2,7 +2,7 @@
 bot_shop_demo.py
 
 Демонстрационный Telegram-бот "интернет-магазина" на aiogram 3,
-показывающий, как использовать модуль agronpay.
+показывающий, как использовать модуль argonpay.
 
 Сценарий:
     /start -> список товаров (кнопки)
@@ -11,18 +11,18 @@ bot_shop_demo.py
                     оплата через НСПК — под капотом уходит как Bank.SBER)
     выбор способа -> картинка-капча (библиотека `captcha`), нужно ввести
                     код текстом, иначе счёт не создаётся
-    капча пройдена -> agronpay.create_invoice(amount, bank) -> пользователю
+    капча пройдена -> argonpay.create_invoice(amount, bank) -> пользователю
                     уходит ссылка на оплату и сумма с комиссией
 
-    Дальше AgronPay сам следит за счётом в фоне и, когда счёт закрывается
+    Дальше ArgonPay сам следит за счётом в фоне и, когда счёт закрывается
     (оплата найдена в транзакциях Ozon ИЛИ прошло 10 минут), бот получает
-    уведомление через agronpay.subscribe(...) и пишет пользователю.
+    уведомление через argonpay.subscribe(...) и пишет пользователю.
 
 Запуск (важно соблюдать порядок процессов):
     1) python ozon_history_watcher.py     # держим в отдельном терминале
     2) python bot_shop_demo.py
 
-.env (дополнительно к .env самого agronpay/ozon_*):
+.env (дополнительно к .env самого argonpay/ozon_*):
     TELEGRAM_BOT_TOKEN=...
 """
 
@@ -53,10 +53,10 @@ try:
 except ImportError:
     pass
 
-from agronpay import AgronPay, AgronPayError, Bank, CloseReason
+from argonpay import ArgonPay, ArgonPayError, Bank, CloseReason
 
 logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger("agronpay_bot_demo")
+logger = logging.getLogger("argonpay_bot_demo")
 
 BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 
@@ -107,13 +107,13 @@ class OrderStates(StatesGroup):
 
 
 # --------------------------------------------------------------------------- #
-# Инфраструктура: бот, диспетчер, AgronPay, роутер
+# Инфраструктура: бот, диспетчер, ArgonPay, роутер
 # --------------------------------------------------------------------------- #
 
 router = Router()
-agronpay = AgronPay()
+argonpay = ArgonPay()
 
-# invoice_id -> chat_id, чтобы фоновые уведомления AgronPay попадали нужному
+# invoice_id -> chat_id, чтобы фоновые уведомления ArgonPay попадали нужному
 # пользователю. Для демо-бота живёт в памяти процесса.
 _pending_notifications: dict[str, int] = {}
 
@@ -148,7 +148,7 @@ def _banks_keyboard(product_idx: int):
 async def cmd_start(message: Message, state: FSMContext) -> None:
     await state.clear()
     await message.answer(
-        "🛍 <b>Демо-магазин AgronPay</b>\n\nВыберите товар:",
+        "🛍 <b>Демо-магазин ArgonPay</b>\n\nВыберите товар:",
         reply_markup=_products_keyboard(),
     )
 
@@ -244,8 +244,8 @@ async def on_captcha_answer(message: Message, state: FSMContext) -> None:
     progress_msg = await message.answer("✅ Капча пройдена. Создаём счёт, подождите…")
 
     try:
-        invoice = await agronpay.create_invoice(amount, bank)
-    except AgronPayError as e:
+        invoice = await argonpay.create_invoice(amount, bank)
+    except ArgonPayError as e:
         logger.warning("Не удалось создать счёт: %s", e)
         await progress_msg.edit_text(
             "😔 Не удалось создать счёт для оплаты. Попробуйте, пожалуйста, позже."
@@ -274,7 +274,7 @@ async def on_captcha_answer(message: Message, state: FSMContext) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# Уведомления от AgronPay (оплачен / истёк) -> пользователю в чат
+# Уведомления от ArgonPay (оплачен / истёк) -> пользователю в чат
 # --------------------------------------------------------------------------- #
 
 async def on_invoice_closed(invoice, reason) -> None:
@@ -319,14 +319,14 @@ async def main() -> None:
     dp = Dispatcher(storage=MemoryStorage())
     dp.include_router(router)
 
-    await agronpay.start()
-    agronpay.subscribe(on_invoice_closed)
+    await argonpay.start()
+    argonpay.subscribe(on_invoice_closed)
 
     try:
         logger.info("Бот запущен")
         await dp.start_polling(bot)
     finally:
-        await agronpay.stop()
+        await argonpay.stop()
         await bot.session.close()
 
 
