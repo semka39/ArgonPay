@@ -5,3 +5,5 @@ argonpay/__pycache__/
 venv/
 firefox_profile/
 debug/
+ozon_session.json
+
