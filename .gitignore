@@ -1,6 +1,7 @@
-ozon_session.json
 .env
 __pycache__/
-agronpay/__pycache__/
-agronpay.db
-ozon_transactions.db
+argonpay/__pycache__/
+*.db
+venv/
+firefox_profile/
+debug/
